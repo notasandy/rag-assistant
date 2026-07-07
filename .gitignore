@@ -1,0 +1,13 @@
+# Python
+venv/
+__pycache__/
+*.pyc
+
+# секреты — НИКОГДА не коммитим
+.env
+
+# локальные данные Qdrant
+qdrant_storage/
+
+# сырой upstream-клон документации (огромный)
+website/
