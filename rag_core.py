@@ -120,42 +120,79 @@ class RagAssistant:
             self.groq = Groq(api_key=os.environ["GROQ_API_KEY"])
 
     def search(self, question, k=5, candidates=30, rrf_k=60):
-            # 1) dense: id-шники из Qdrant по убыванию смысловой похожести
-            q = model.encode(question)
-            dense_hits = self.store.search(q, candidates)          # [(id, payload, score), ...]
-            dense_ids = [doc_id for doc_id, _, _ in dense_hits]
+        # dense: id-шники из Qdrant по убыванию смысловой похожести
+        q = model.encode(question)
+        dense_hits = self.store.search(q, candidates)
+        dense_ids = [doc_id for doc_id, _, _ in dense_hits]
+        # sparse: id-шники из BM25 по убыванию словесного совпадения
+        bm25_scores = self.bm25.get_scores(question.lower().split())
+        sparse_ids = [int(i) for i in np.argsort(bm25_scores)[::-1][:candidates]]
+        # RRF: складываем обратные ранги из обоих списков
+        scores = {}
+        for rank, doc_id in enumerate(dense_ids):
+            scores[doc_id] = scores.get(doc_id, 0) + 1 / (rrf_k + rank)
+        for rank, doc_id in enumerate(sparse_ids):
+            scores[doc_id] = scores.get(doc_id, 0) + 1 / (rrf_k + rank)
+        top_ids = sorted(scores, key=scores.get, reverse=True)[:k]
+        # к каждому куску прикладываем его RRF-скор
+        return [{**self.docs[i], "score": round(scores[i], 4)} for i in top_ids]
 
-            # 2) sparse: id-шники из BM25 по убыванию словесного совпадения
-            bm25_scores = self.bm25.get_scores(question.lower().split())
-            sparse_ids = [int(i) for i in np.argsort(bm25_scores)[::-1][:candidates]]
+    def _sources(self, found):
+        # богатые источники для UI: номер, путь, скор, превью текста
+        return [
+            {
+                "n": i + 1,
+                "path": d["source"],
+                "score": round(d.get("score", 0), 3),
+                "preview": " ".join(d["text"].split())[:160],
+            }
+            for i, d in enumerate(found)
+        ]
 
-            # 3) RRF: складываем обратные ранги из обоих списков
-            scores = {}
-            for rank, doc_id in enumerate(dense_ids):
-                scores[doc_id] = scores.get(doc_id, 0) + 1 / (rrf_k + rank)
-            for rank, doc_id in enumerate(sparse_ids):
-                scores[doc_id] = scores.get(doc_id, 0) + 1 / (rrf_k + rank)
-
-            top_ids = sorted(scores, key=scores.get, reverse=True)[:k]
-            return [self.docs[i] for i in top_ids]      # отдаём список {"text","source"}      # отдаём список {"text","source"}
-
-    def answer(self, question, k=5):
-        found = self.search(question, k)
-        context = ""
-        sources = []
-        for d in found:
-            context += d["text"] + "\n\n"
-            if d["source"] not in sources:
-                sources.append(d["source"])
-        prompt = f"""Ответь на вопрос, опираясь ТОЛЬКО на контекст ниже, обычным текстом без markdown.
+    def _prompt(self, question, found):
+        context = "".join(d["text"] + "\n\n" for d in found)
+        return f"""Ответь на вопрос, опираясь ТОЛЬКО на контекст ниже, обычным текстом без markdown.
 Если ответа в контексте нет — коротко скажи об этом.
 
 Контекст:
 {context}
 
 Вопрос: {question}"""
+
+    def answer(self, question, k=5):
+        found = self.search(question, k)
+        prompt = self._prompt(question, found)
         response = self.groq.chat.completions.create(
             model="openai/gpt-oss-20b",
             messages=[{"role": "user", "content": prompt}],
         )
+        sources = []
+        for d in found:
+            if d["source"] not in sources:
+                sources.append(d["source"])
         return response.choices[0].message.content, sources
+
+    def answer_stream(self, question, k=5):
+        found = self.search(question, k)
+        sources = self._sources(found)          # знаем сразу — вернём для заголовка
+        prompt = self._prompt(question, found)
+
+        def gen():
+            stream = self.groq.chat.completions.create(
+                model="openai/gpt-oss-20b",
+                messages=[{"role": "user", "content": prompt}],
+                stream=True,
+            )
+            for chunk in stream:
+                delta = chunk.choices[0].delta.content
+                if delta:
+                    yield delta
+
+        return sources, gen()
+
+    def reindex(self, docs, embeddings):
+        # заменяем базу знаний: и в Qdrant, и в памяти (BM25), синхронно
+        self.store.recreate_collection()
+        self.store.add(docs, embeddings)
+        self.docs = docs
+        self.bm25 = BM25Okapi([d["text"].lower().split() for d in docs])

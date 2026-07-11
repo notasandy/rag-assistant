@@ -12,6 +12,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 # заранее качаем модель эмбеддингов внутрь образа
 RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('paraphrase-multilingual-MiniLM-L12-v2')"
 
+# python-multipart нужен FastAPI для приёма загружаемых файлов (UploadFile)
+RUN pip install --no-cache-dir python-multipart
+
 # код и данные
 COPY rag_core.py app.py qdrant_store.py ingest_qdrant.py ./
 COPY index_emb.npy index_docs.json ./
