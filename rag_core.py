@@ -125,11 +125,13 @@ class RagAssistant:
         dense_ids = [doc_id for doc_id, _, _ in dense_hits]
         bm25_scores = self.bm25.get_scores(question.lower().split())
         sparse_ids = [int(i) for i in np.argsort(bm25_scores)[::-1][:candidates]]
+        # взвешенный RRF: BM25 точнее на терминах (кросс-язычный dense шумит) — даём ему больший вес
+        w_dense, w_sparse = 1.0, 2.0
         scores = {}
         for rank, doc_id in enumerate(dense_ids):
-            scores[doc_id] = scores.get(doc_id, 0) + 1 / (rrf_k + rank)
+            scores[doc_id] = scores.get(doc_id, 0) + w_dense / (rrf_k + rank)
         for rank, doc_id in enumerate(sparse_ids):
-            scores[doc_id] = scores.get(doc_id, 0) + 1 / (rrf_k + rank)
+            scores[doc_id] = scores.get(doc_id, 0) + w_sparse / (rrf_k + rank)
         top_ids = sorted(scores, key=scores.get, reverse=True)[:k]
         return [{**self.docs[i], "score": round(scores[i], 4)} for i in top_ids]
 
