@@ -120,25 +120,20 @@ class RagAssistant:
             self.groq = Groq(api_key=os.environ["GROQ_API_KEY"])
 
     def search(self, question, k=5, candidates=30, rrf_k=60):
-        # dense: id-шники из Qdrant по убыванию смысловой похожести
         q = model.encode(question)
         dense_hits = self.store.search(q, candidates)
         dense_ids = [doc_id for doc_id, _, _ in dense_hits]
-        # sparse: id-шники из BM25 по убыванию словесного совпадения
         bm25_scores = self.bm25.get_scores(question.lower().split())
         sparse_ids = [int(i) for i in np.argsort(bm25_scores)[::-1][:candidates]]
-        # RRF: складываем обратные ранги из обоих списков
         scores = {}
         for rank, doc_id in enumerate(dense_ids):
             scores[doc_id] = scores.get(doc_id, 0) + 1 / (rrf_k + rank)
         for rank, doc_id in enumerate(sparse_ids):
             scores[doc_id] = scores.get(doc_id, 0) + 1 / (rrf_k + rank)
         top_ids = sorted(scores, key=scores.get, reverse=True)[:k]
-        # к каждому куску прикладываем его RRF-скор
         return [{**self.docs[i], "score": round(scores[i], 4)} for i in top_ids]
 
     def _sources(self, found):
-        # богатые источники для UI: номер, путь, скор, превью текста
         return [
             {
                 "n": i + 1,
@@ -152,6 +147,7 @@ class RagAssistant:
     def _prompt(self, question, found):
         context = "".join(d["text"] + "\n\n" for d in found)
         return f"""Ответь на вопрос, опираясь ТОЛЬКО на контекст ниже, обычным текстом без markdown.
+Отвечай КРАТКО и по делу — 3–5 предложений, без воды и повторов.
 Если ответа в контексте нет — коротко скажи об этом.
 
 Контекст:
@@ -165,6 +161,8 @@ class RagAssistant:
         response = self.groq.chat.completions.create(
             model="openai/gpt-oss-20b",
             messages=[{"role": "user", "content": prompt}],
+            max_tokens=400,
+            temperature=0.2,
         )
         sources = []
         for d in found:
@@ -174,13 +172,15 @@ class RagAssistant:
 
     def answer_stream(self, question, k=5):
         found = self.search(question, k)
-        sources = self._sources(found)          # знаем сразу — вернём для заголовка
+        sources = self._sources(found)
         prompt = self._prompt(question, found)
 
         def gen():
             stream = self.groq.chat.completions.create(
                 model="openai/gpt-oss-20b",
                 messages=[{"role": "user", "content": prompt}],
+                max_tokens=400,
+                temperature=0.2,
                 stream=True,
             )
             for chunk in stream:
@@ -191,7 +191,6 @@ class RagAssistant:
         return sources, gen()
 
     def reindex(self, docs, embeddings):
-        # заменяем базу знаний: и в Qdrant, и в памяти (BM25), синхронно
         self.store.recreate_collection()
         self.store.add(docs, embeddings)
         self.docs = docs
