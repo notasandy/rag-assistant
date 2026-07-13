@@ -85,8 +85,15 @@ body {
   font-size: 13px; font-family: inherit; cursor: pointer;
 }
 .hist-item:hover, .hist-item.active { background: var(--sidebar-hover); color: var(--sidebar-text); }
-.hist-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.hist-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .hist-date { font-size: 11px; color: var(--sidebar-muted); flex-shrink: 0; }
+.hist-del {
+  display: none; background: none; border: none; color: var(--sidebar-muted);
+  font-size: 16px; line-height: 1; cursor: pointer; flex-shrink: 0; padding: 0 4px;
+}
+.hist-del:hover { color: #ff6b6b; }
+.hist-item:hover .hist-date { display: none; }
+.hist-item:hover .hist-del { display: block; }
 
 .side-footer { border-top: 1px solid var(--sidebar-hover); padding: 12px 8px 4px; }
 .status { font-size: 12px; color: var(--sidebar-text); display: flex; align-items: center; gap: 6px; }

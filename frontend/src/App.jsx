@@ -68,6 +68,14 @@ export default function App() {
     setView("chat");
   }
 
+  function deleteConversation(id) {
+    setConversations((cs) => {
+      const next = cs.filter((c) => c.id !== id);
+      return next.length ? next : [newConv()]; // не остаёмся с пустым списком
+    });
+    if (id === active.id) setActiveId(null); // активный удалили — переключимся на первый
+  }
+
   async function send(preset) {
     const text = (preset ?? input).trim();
     if (!text || busy) return;
@@ -185,14 +193,21 @@ export default function App() {
         <div className="history-label">История</div>
         <div className="history">
           {conversations.map((c) => (
-            <button
+            <div
               key={c.id}
               className={`hist-item ${c.id === active.id ? "active" : ""}`}
               onClick={() => { setActiveId(c.id); setView("chat"); }}
             >
               <span className="hist-title">{c.title}</span>
               <span className="hist-date">{c.date}</span>
-            </button>
+              <button
+                className="hist-del"
+                title="Удалить диалог"
+                onClick={(e) => { e.stopPropagation(); deleteConversation(c.id); }}
+              >
+                ×
+              </button>
+            </div>
           ))}
         </div>
 
